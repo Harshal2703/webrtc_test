@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>WebRTC 1-to-1 Video Call</title>
+    <style>
+      video {
+        width: 45%;
+        margin: 10px;
+        border: 2px solid #333;
+        border-radius: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>WebRTC Video Call Demo</h2>
+    <video id="localVideo" autoplay playsinline muted></video>
+    <video id="remoteVideo" autoplay playsinline></video>
+
+    <script>
+      const localVideo = document.getElementById("localVideo");
+      const remoteVideo = document.getElementById("remoteVideo");
+
+      let pc = new RTCPeerConnection();
+      let ws = new WebSocket("wss://13.201.135.126:8443");
+
+      // Local stream (camera/mic)
+      navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+        .then(stream => {
+          localVideo.srcObject = stream;
+          stream.getTracks().forEach(track => pc.addTrack(track, stream));
+        })
+        .catch(err => console.error("Camera error:", err));
+
+      // Handle remote stream
+      pc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+          remoteVideo.srcObject = event.streams[0];
+        }
+      };
+
+      // Send ICE candidates to signaling server
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          ws.send(JSON.stringify({ type: "candidate", candidate: event.candidate }));
+        }
+      };
+
+      // Handle WebSocket messages
+      ws.onmessage = async (message) => {
+        let data = JSON.parse(message.data);
+
+        if (data.type === "offer") {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+          let answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          ws.send(JSON.stringify({ type: "answer", answer }));
+        } 
+        else if (data.type === "answer") {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+        } 
+        else if (data.type === "candidate" && data.candidate) {
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+          } catch (err) {
+            console.error("Error adding candidate:", err);
+          }
+        }
+      };
+
+      // Create offer after WebSocket connection
+      ws.onopen = async () => {
+        let offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({ type: "offer", offer }));
+      };
+    </script>
+  </body>
+</html>
